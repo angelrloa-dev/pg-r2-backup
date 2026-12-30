@@ -27,7 +27,7 @@ RUN apt-get update && \
 
 COPY --from=builder /install /usr/local
 
-COPY main.py config.py /app/
+COPY main.py config.py backup_validation.py backup_retention.py /app/
 
 WORKDIR /app
 

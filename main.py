@@ -18,6 +18,8 @@ import hashlib
 
 from filelock import FileLock, Timeout
 from psycopg2.extensions import parse_dsn
+from backup_validation import validate_backup_archive, verify_remote_object, validate_remote_backup
+from backup_retention import audit_remote_retention
 
 from config import (
     DATABASE_URL,
@@ -27,6 +29,7 @@ from config import (
     R2_BUCKET_NAME,
     R2_ENDPOINT,
     MAX_BACKUPS,
+    AUDIT_REMOTE_RETENTION,
     MAX_FAILED_BACKUPS,
     PG_DUMP_TIMEOUT_SECONDS,
     KEEP_LOCAL_BACKUP,
@@ -215,6 +218,12 @@ def run_backup():
 
             if not os.path.isfile(compressed_file) or os.path.getsize(compressed_file) == 0:
                 raise ValueError("Compressed backup file is missing or empty.")
+            log("[INFO] Validating local backup archive...")
+            validate_backup_archive(compressed_file, ext, encrypted=bool(BACKUP_PASSWORD), password=BACKUP_PASSWORD)
+            if ext == "sql":
+                log("[WARNING] SQL container integrity verified; SQL restore is not validated.")
+            else:
+                log("[SUCCESS] Local PostgreSQL archive integrity verified.")
             archive_complete = True
         finally:
             if os.path.exists(backup_file):
@@ -268,10 +277,10 @@ def run_backup():
         if remote.get("Metadata", {}).get("managed-by") != "postgres-backup-app":
             raise ValueError("Backup ownership metadata verification failed.")
 
-        remote_sha256 = remote.get("Metadata", {}).get("sha256")
-
+        log("[INFO] Downloading uploaded object to verify its actual bytes...")
+        remote_sha256 = verify_remote_object(client, R2_BUCKET_NAME, compressed_file_r2, compressed_file)
         if remote_sha256 != local_sha256:
-            raise ValueError("Uploaded checksum metadata mismatch.")
+            raise ValueError("Downloaded R2 object checksum mismatch.")
 
         upload_success = True
         log(
@@ -279,74 +288,20 @@ def run_backup():
             f"| size={size} bytes | sha256={local_sha256}"
         )
 
-        log("[INFO] Starting safe backup retention...")
-
-        paginator = client.get_paginator("list_objects_v2")
-        backups = []
-
-        for page in paginator.paginate(Bucket=R2_BUCKET_NAME, Prefix=BACKUP_PREFIX):
-            for obj in page.get("Contents", []):
-                key = obj["Key"]
-
-                if not is_valid_backup(key):
-                    continue
-
-                try:
-                    head = client.head_object(Bucket=R2_BUCKET_NAME, Key=key)
-                except Exception as e:
-                    log(f"[WARNING] Cannot verify {key}: {e}. Skipping.")
-                    continue
-
-                if head.get("Metadata", {}).get("managed-by") != "postgres-backup-app":
-                    log(f"[INFO] Skipping unmanaged object: {key}")
-                    continue
-
-                backups.append(obj)
-
-        backups.sort(
-            key=lambda x: (x["LastModified"], x["Key"]),
-            reverse=True
-        )
-        log(f"[INFO] Found {len(backups)} verified backups.")
-
-        verified_keys = {obj["Key"] for obj in backups}
-
-        if len(verified_keys) != len(backups):
-            raise RuntimeError("Duplicate backup keys in retention list. Aborting cleanup.")
-
-        if compressed_file_r2 not in verified_keys:
-            raise RuntimeError("New backup missing from verified retention list. Aborting cleanup.")
-
-        if any(obj["Key"] == compressed_file_r2 for obj in backups[MAX_BACKUPS:]):
-            raise RuntimeError("New backup would be deleted. Aborting cleanup.")
-
-        retention_errors = 0
-        deleted_count = 0
-
-        for obj in backups[MAX_BACKUPS:]:
-            key = obj["Key"]
-
+        if AUDIT_REMOTE_RETENTION:
             try:
-                if not is_valid_backup(key):
-                    raise ValueError("Invalid backup filename.")
-
-                head = client.head_object(Bucket=R2_BUCKET_NAME, Key=key)
-
-                if head.get("Metadata", {}).get("managed-by") != "postgres-backup-app":
-                    raise ValueError("Unmanaged object; refusing deletion.")
-
-                client.delete_object(Bucket=R2_BUCKET_NAME, Key=key)
-                deleted_count += 1
-                log(f"[INFO] Deleted old backup: {key}")
-
-            except Exception as e:
-                retention_errors += 1
-                log(f"[ERROR] Could not delete {key}: {e}")
-
-        if retention_errors:
-            log(f"[WARNING] Retention completed with {retention_errors} error(s).")
+                excess = audit_remote_retention(
+                    client, R2_BUCKET_NAME, BACKUP_PREFIX, MAX_BACKUPS,
+                    compressed_file_r2, local_sha256, is_valid_backup,
+                    backup_archive_settings, validate_remote_backup,
+                    BACKUP_PASSWORD, log,
+                )
+                for key in excess:
+                    log(f"[INFO] Above retention target (preserved): {key}")
+            except Exception:
+                log("[WARNING] Read-only retention inventory failed; backup upload remains verified.")
         else:
-            log(f"[SUCCESS] Retention completed. Deleted {deleted_count} old backup(s).")
+            log("[INFO] Remote retention disabled; all remote backups preserved.")
 
         return True
 
@@ -372,6 +327,17 @@ def run_backup():
         finally:
             lock_file.release()
             log("[INFO] Backup lock released.")
+
+def backup_archive_settings(key):
+    """Infer the PostgreSQL dump format and container from a managed object key."""
+    filename = key[len(BACKUP_PREFIX):] if key.startswith(BACKUP_PREFIX) else key
+    for extension in ("dump", "sql", "tar"):
+        if filename.endswith(f".{extension}.gz"):
+            return extension, False
+        if filename.endswith(f".{extension}.7z"):
+            return extension, True
+    raise ValueError("Unsupported backup filename format.")
+
 
 def is_valid_backup(key):
     if not key.startswith(BACKUP_PREFIX):
