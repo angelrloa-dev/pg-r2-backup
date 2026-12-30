@@ -217,7 +217,7 @@ def run_backup():
             if not os.path.isfile(compressed_file) or os.path.getsize(compressed_file) == 0:
                 raise ValueError("Compressed backup file is missing or empty.")
             log("[INFO] Validating local backup archive...")
-            validate_backup_archive(compressed_file, ext, encrypted=bool(BACKUP_PASSWORD))
+            validate_backup_archive(compressed_file, ext, encrypted=bool(BACKUP_PASSWORD), password=BACKUP_PASSWORD)
             log("[SUCCESS] Local backup integrity verified.")
             archive_complete = True
         finally:
@@ -306,7 +306,7 @@ def run_backup():
                     continue
 
                 try:
-                    validate_remote_backup(client, R2_BUCKET_NAME, key, ext, bool(BACKUP_PASSWORD))
+                    validate_remote_backup(client, R2_BUCKET_NAME, key, ext, bool(BACKUP_PASSWORD), BACKUP_PASSWORD)
                 except Exception as validation_error:
                     log(f"[WARNING] Retention skipped invalid backup {key}: {validation_error}")
                     continue
