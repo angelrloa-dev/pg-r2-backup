@@ -26,3 +26,33 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Build Docker image
         run: docker build --tag pg-r2-backup:ci .
+      - name: Validate real PostgreSQL custom and tar archives
+        run: |
+          docker network create backup-ci
+          trap 'docker rm -f backup-ci-db >/dev/null 2>&1 || true; docker network rm backup-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name backup-ci-db --network backup-ci -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
+          for attempt in $(seq 1 60); do
+            if docker exec backup-ci-db pg_isready -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec backup-ci-db psql -U postgres -v ON_ERROR_STOP=1 -c "CREATE TABLE sample AS SELECT generate_series(1,1000) AS id;"
+          docker run --rm --network backup-ci --entrypoint python pg-r2-backup:ci -c '
+          import gzip, pathlib, subprocess, tempfile
+          from backup_validation import validate_backup_archive
+          with tempfile.TemporaryDirectory() as work:
+              for fmt in ("custom", "tar"):
+                  raw = pathlib.Path(work) / fmt
+                  subprocess.run(["pg_dump", "-h", "backup-ci-db", "-U", "postgres", "-F", fmt, "-f", str(raw), "postgres"], check=True)
+                  archive = raw.with_suffix(".gz")
+                  with gzip.open(archive, "wb") as stream:
+                      stream.write(raw.read_bytes())
+                  validate_backup_archive(archive, "dump" if fmt == "custom" else "tar")
+                  with gzip.open(archive, "wb") as stream:
+                      stream.write(raw.read_bytes()[:32])
+                  try:
+                      validate_backup_archive(archive, "dump" if fmt == "custom" else "tar")
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Truncated PostgreSQL archive accepted")
+          '
