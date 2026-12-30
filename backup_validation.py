@@ -77,6 +77,7 @@ def validate_backup_archive(
     archive_path: str | Path,
     dump_format: str,
     encrypted: bool = False,
+    password: str | None = None,
 ) -> None:
     """Validate encryption/compression checksums and the underlying dump payload."""
     archive_path = Path(archive_path)
@@ -89,7 +90,7 @@ def validate_backup_archive(
         if encrypted:
             extracted = workdir / "encrypted"
             extracted.mkdir()
-            with py7zr.SevenZipFile(archive_path, mode="r") as archive:
+            with py7zr.SevenZipFile(archive_path, mode="r", password=password) as archive:
                 archive.extractall(path=extracted)
             payloads = [item for item in extracted.rglob("*") if item.is_file()]
             if len(payloads) != 1:
@@ -131,10 +132,11 @@ def validate_remote_backup(
     key: str,
     dump_format: str,
     encrypted: bool = False,
+    password: str | None = None,
 ) -> str:
     """Download and fully validate a stored backup before it can be pruned."""
     with tempfile.TemporaryDirectory(prefix="pg-r2-retention-") as work:
         downloaded = Path(work) / "remote-backup"
         client.download_file(bucket, key, str(downloaded))
-        validate_backup_archive(downloaded, dump_format, encrypted=encrypted)
+        validate_backup_archive(downloaded, dump_format, encrypted=encrypted, password=password)
         return sha256_of(downloaded)
