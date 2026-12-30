@@ -134,7 +134,7 @@ def validate_remote_backup(
     encrypted: bool = False,
     password: str | None = None,
 ) -> str:
-    """Download and fully validate a stored backup before it can be pruned."""
+    """Download and validate a stored backup for read-only inventory."""
     with tempfile.TemporaryDirectory(prefix="pg-r2-retention-") as work:
         downloaded = Path(work) / "remote-backup"
         client.download_file(bucket, key, str(downloaded))

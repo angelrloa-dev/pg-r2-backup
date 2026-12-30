@@ -19,7 +19,7 @@ It is designed to run reliably on **PaaS platforms**, with first-class support f
 - 📦 **Automated Backups** — scheduled daily or hourly PostgreSQL backups  
 - 🔐 **Optional Encryption** — gzip compression or 7z encryption with password  
 - ☁️ **Cloudflare R2 Integration** — seamless S3-compatible storage support
-- 🧹 **Retention Policy** — automatically delete old backups  
+- 🧹 **Retention Inventory** — optional read-only reporting; remote backups are preserved  
 - 🔗 **Flexible Database URLs** — supports private and public PostgreSQL connection URLs
 - ⚡ **Optimized Performance** — parallel pg_dump and multipart S3 uploads
 - 🐳 **Docker Ready** — portable, lightweight container  
@@ -56,6 +56,7 @@ DUMP_FORMAT=dump        # sql | plain | dump | custom | tar
 FILENAME_PREFIX=backup
 BACKUP_PREFIX=postgres-backups/
 MAX_BACKUPS=7
+AUDIT_REMOTE_RETENTION=false
 MAX_FAILED_BACKUPS=3
 PG_DUMP_TIMEOUT_SECONDS=3600
 KEEP_LOCAL_BACKUP=false
@@ -134,7 +135,7 @@ You can configure the backup schedule using **Railway Cron Jobs**:
 **Tips**
 - All cron times are **UTC**
 - Use https://crontab.guru to validate expressions
-- Adjust `MAX_BACKUPS` to match your schedule
+- Adjust `MAX_BACKUPS` to set the optional inventory target; this does not cap stored objects
 
 > If you use Railway Cron Jobs, the service will start once per execution.
 > In this setup, the service is expected to run a single backup and exit. Any internal scheduler should not be relied on.
@@ -154,7 +155,7 @@ Each execution:
 
 - Runs one backup.
 - Uploads the backup to S3-compatible storage.
-- Applies the retention policy.
+- Optionally audits the retention target without deleting remote objects.
 - Exits after completion.
 Do not use `RUN_MODE=daemon` with Railway Cron. Daemon mode is intended for a continuously running service.
 
@@ -247,7 +248,7 @@ Backup filenames continue to use UTC timestamps for consistency.
 ### Local Requirements
 
 - Python 3.11+
-- `pg_dump` for backups and optionally `pg_restore` for archive restores
+- `pg_dump` for backups and `pg_restore` for custom and tar backup validation
 - pip
 
 ### Run Manually (Local)
@@ -285,7 +286,7 @@ pip install pg-r2-backup
 ### Requirements
 
 - Python 3.11+
-- `pg_dump` available in PATH. `pg_restore` is optional for backups.
+- `pg_dump` available in PATH. `pg_restore` is required for custom and tar backup validation.
 
 ### Quick Start (CLI)
 
@@ -394,9 +395,9 @@ A backup is not considered successful until all of the following checks pass:
 1. The local gzip stream is read to EOF so its CRC and trailer are checked, or the encrypted 7z archive is extracted successfully.
 2. Custom and tar PostgreSQL archives pass `pg_restore --list` and a full `pg_restore` read to the null device. This validates archive blocks without connecting to or modifying a database.
 3. After upload, the service downloads the actual object from S3-compatible storage and compares its byte count and SHA-256 with the local archive. User-supplied object metadata is not treated as proof of stored-byte integrity.
-4. Before retention can delete an older managed backup, the service downloads and validates that archive as well. Invalid, unreadable, or unmanaged objects are skipped and are not deleted by retention.
+4. No remote objects are automatically deleted. With `AUDIT_REMOTE_RETENTION=true`, the service downloads managed custom/tar archives with SHA-256 metadata, verifies their digest and archive, checks that their object identity did not change during validation, and logs verified archives above the `MAX_BACKUPS` target. Unmanaged, changed, unreadable, legacy without digest metadata, and plain SQL archives are excluded. All objects are preserved.
 
-These checks increase transfer time and storage egress because remote objects are read back. Retention favors preserving data over deleting aggressively. A successful integrity check demonstrates archive readability, not that a restore to a live database is operationally correct; periodically perform a restore into a separate test database.
+Automatic remote pruning is deliberately disabled, even when inventory is enabled: Cloudflare R2's [documented conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) do not list conditional `DeleteObject`, and a HEAD plus unconditional DELETE has a race. Reintroducing pruning requires a separately validated, atomic deletion mechanism. Plan storage capacity and monitor usage; `MAX_BACKUPS` is a reporting target, not a storage limit. The optional inventory increases transfer time and storage egress because older objects are read back. Plain SQL receives container integrity checks only, not SQL semantic validation; verify actual restores with `psql`. A successful integrity check demonstrates archive readability, not that a restore to a live database is operationally correct; periodically perform a restore into a separate test database.
 
 Run the unit tests locally with:
 

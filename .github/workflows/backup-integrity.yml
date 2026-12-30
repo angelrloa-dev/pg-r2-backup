@@ -24,6 +24,12 @@ jobs:
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Verify installed wheel contains validation and retention modules
+        run: |
+          python -m pip wheel --no-deps --wheel-dir /tmp/backup-wheel .
+          python -m pip install --no-deps --target /tmp/backup-installed /tmp/backup-wheel/*.whl
+          cd /tmp/backup-installed
+          python -c 'import backup_validation, backup_retention; assert callable(backup_validation.validate_backup_archive); assert callable(backup_retention.audit_remote_retention)'
       - name: Build Docker image
         run: docker build --tag pg-r2-backup:ci .
       - name: Validate real PostgreSQL custom and tar archives
