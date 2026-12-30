@@ -47,6 +47,11 @@ jobs:
                   with gzip.open(archive, "wb") as stream:
                       stream.write(raw.read_bytes())
                   validate_backup_archive(archive, "dump" if fmt == "custom" else "tar")
+                  target = "restore_" + fmt
+                  subprocess.run(["createdb", "-h", "backup-ci-db", "-U", "postgres", target], check=True)
+                  subprocess.run(["pg_restore", "--exit-on-error", "-h", "backup-ci-db", "-U", "postgres", "-d", target, str(raw)], check=True)
+                  actual = subprocess.check_output(["psql", "-h", "backup-ci-db", "-U", "postgres", "-d", target, "-At", "-v", "ON_ERROR_STOP=1", "-c", "SELECT count(*), min(id), max(id), sum(id) FROM sample"], text=True).strip()
+                  assert actual == "1000|1|1000|500500", actual
                   with gzip.open(archive, "wb") as stream:
                       stream.write(raw.read_bytes()[:32])
                   try:
