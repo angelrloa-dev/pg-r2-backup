@@ -122,3 +122,19 @@ def verify_remote_object(client, bucket: str, key: str, local_path: str | Path) 
         raise ValueError("Downloaded R2 object SHA-256 does not match the local archive.")
 
     return remote_digest
+
+
+
+def validate_remote_backup(
+    client,
+    bucket: str,
+    key: str,
+    dump_format: str,
+    encrypted: bool = False,
+) -> str:
+    """Download and fully validate a stored backup before it can be pruned."""
+    with tempfile.TemporaryDirectory(prefix="pg-r2-retention-") as work:
+        downloaded = Path(work) / "remote-backup"
+        client.download_file(bucket, key, str(downloaded))
+        validate_backup_archive(downloaded, dump_format, encrypted=encrypted)
+        return sha256_of(downloaded)
