@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -59,6 +60,22 @@ def _validate_postgres_payload(payload: Path, dump_format: str) -> None:
     )
     if listing.returncode != 0:
         raise ValueError("PostgreSQL archive listing validation failed.")
+
+    # pg_restore can return success on EOF inside a TAR member. Check the
+    # declared sizes and end markers independently, without extracting paths.
+    if dump_format == "tar":
+        try:
+            with tarfile.open(payload, mode="r:") as archive:
+                for member in archive:
+                    if not member.isfile():
+                        raise ValueError("PostgreSQL archive data validation failed.")
+                end = archive.offset
+            with payload.open("rb") as stream:
+                stream.seek(end)
+                if stream.read(1024) != bytes(1024):
+                    raise ValueError("PostgreSQL archive data validation failed.")
+        except (tarfile.TarError, EOFError) as exc:
+            raise ValueError("PostgreSQL archive data validation failed.") from exc
 
     # Writing the restored SQL to the null device forces pg_restore to consume
     # and decompress the archive's table data without connecting to a database.
