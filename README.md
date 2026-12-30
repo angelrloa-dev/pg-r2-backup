@@ -385,3 +385,21 @@ Support for separate DB variables may be added if there is demand.
 This project is open source under the **MIT License**.
 
 You are free to use, modify, and distribute it with attribution.
+
+
+## Backup integrity and safe retention
+
+A backup is not considered successful until all of the following checks pass:
+
+1. The local gzip stream is read to EOF so its CRC and trailer are checked, or the encrypted 7z archive is extracted successfully.
+2. Custom and tar PostgreSQL archives pass `pg_restore --list` and a full `pg_restore` read to the null device. This validates archive blocks without connecting to or modifying a database.
+3. After upload, the service downloads the actual object from S3-compatible storage and compares its byte count and SHA-256 with the local archive. User-supplied object metadata is not treated as proof of stored-byte integrity.
+4. Before retention can delete an older managed backup, the service downloads and validates that archive as well. Invalid, unreadable, or unmanaged objects are skipped and are not deleted by retention.
+
+These checks increase transfer time and storage egress because remote objects are read back. Retention favors preserving data over deleting aggressively. A successful integrity check demonstrates archive readability, not that a restore to a live database is operationally correct; periodically perform a restore into a separate test database.
+
+Run the unit tests locally with:
+
+```bash
+python -m unittest discover -s tests -v
+```
