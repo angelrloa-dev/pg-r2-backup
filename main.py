@@ -18,6 +18,7 @@ import hashlib
 
 from filelock import FileLock, Timeout
 from psycopg2.extensions import parse_dsn
+from backup_validation import validate_backup_archive, verify_remote_object, validate_remote_backup
 
 from config import (
     DATABASE_URL,
@@ -215,6 +216,9 @@ def run_backup():
 
             if not os.path.isfile(compressed_file) or os.path.getsize(compressed_file) == 0:
                 raise ValueError("Compressed backup file is missing or empty.")
+            log("[INFO] Validating local backup archive...")
+            validate_backup_archive(compressed_file, ext, encrypted=bool(BACKUP_PASSWORD))
+            log("[SUCCESS] Local backup integrity verified.")
             archive_complete = True
         finally:
             if os.path.exists(backup_file):
@@ -268,10 +272,10 @@ def run_backup():
         if remote.get("Metadata", {}).get("managed-by") != "postgres-backup-app":
             raise ValueError("Backup ownership metadata verification failed.")
 
-        remote_sha256 = remote.get("Metadata", {}).get("sha256")
-
+        log("[INFO] Downloading uploaded object to verify its actual bytes...")
+        remote_sha256 = verify_remote_object(client, R2_BUCKET_NAME, compressed_file_r2, compressed_file)
         if remote_sha256 != local_sha256:
-            raise ValueError("Uploaded checksum metadata mismatch.")
+            raise ValueError("Downloaded R2 object checksum mismatch.")
 
         upload_success = True
         log(
@@ -299,6 +303,12 @@ def run_backup():
 
                 if head.get("Metadata", {}).get("managed-by") != "postgres-backup-app":
                     log(f"[INFO] Skipping unmanaged object: {key}")
+                    continue
+
+                try:
+                    validate_remote_backup(client, R2_BUCKET_NAME, key, ext, bool(BACKUP_PASSWORD))
+                except Exception as validation_error:
+                    log(f"[WARNING] Retention skipped invalid backup {key}: {validation_error}")
                     continue
 
                 backups.append(obj)
