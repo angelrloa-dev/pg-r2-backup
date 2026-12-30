@@ -316,7 +316,7 @@ def run_backup():
                         BACKUP_PASSWORD if historical_encrypted else None,
                     )
                     expected_digest = head.get("Metadata", {}).get("sha256")
-                    if not expected_digest or remote_digest != expected_digest:
+                    if expected_digest and remote_digest != expected_digest:
                         raise ValueError("Downloaded bytes do not match the stored SHA-256 metadata.")
                 except Exception as validation_error:
                     log(f"[WARNING] Retention skipped invalid backup {key}: {validation_error}")
