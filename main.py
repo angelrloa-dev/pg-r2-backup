@@ -306,7 +306,18 @@ def run_backup():
                     continue
 
                 try:
-                    validate_remote_backup(client, R2_BUCKET_NAME, key, ext, bool(BACKUP_PASSWORD), BACKUP_PASSWORD)
+                    historical_format, historical_encrypted = backup_archive_settings(key)
+                    remote_digest = validate_remote_backup(
+                        client,
+                        R2_BUCKET_NAME,
+                        key,
+                        historical_format,
+                        historical_encrypted,
+                        BACKUP_PASSWORD if historical_encrypted else None,
+                    )
+                    expected_digest = head.get("Metadata", {}).get("sha256")
+                    if not expected_digest or remote_digest != expected_digest:
+                        raise ValueError("Downloaded bytes do not match the stored SHA-256 metadata.")
                 except Exception as validation_error:
                     log(f"[WARNING] Retention skipped invalid backup {key}: {validation_error}")
                     continue
@@ -382,6 +393,17 @@ def run_backup():
         finally:
             lock_file.release()
             log("[INFO] Backup lock released.")
+
+def backup_archive_settings(key):
+    """Infer the PostgreSQL dump format and container from a managed object key."""
+    filename = key[len(BACKUP_PREFIX):] if key.startswith(BACKUP_PREFIX) else key
+    for extension in ("dump", "sql", "tar"):
+        if filename.endswith(f".{extension}.gz"):
+            return extension, False
+        if filename.endswith(f".{extension}.7z"):
+            return extension, True
+    raise ValueError("Unsupported backup filename format.")
+
 
 def is_valid_backup(key):
     if not key.startswith(BACKUP_PREFIX):
