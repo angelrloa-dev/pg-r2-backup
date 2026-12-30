@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import py7zr
+
 from backup_validation import validate_backup_archive, verify_remote_object
 
 
@@ -54,6 +56,33 @@ class BackupValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_remote_object(client, "bucket", "key", local)
 
+
+    def test_encrypted_backup_with_current_password_passes(self):
+        with tempfile.TemporaryDirectory() as work:
+            payload = Path(work) / "backup.sql"
+            payload.write_bytes(b"SELECT 1;\n")
+            archive = Path(work) / "backup.sql.7z"
+            with py7zr.SevenZipFile(archive, "w", password="test-password") as writer:
+                writer.write(payload, arcname="backup.sql")
+            validate_backup_archive(archive, "sql", encrypted=True, password="test-password")
+
+    def test_historical_password_mismatch_fails_validation(self):
+        with tempfile.TemporaryDirectory() as work:
+            payload = Path(work) / "backup.sql"
+            payload.write_bytes(b"SELECT 1;\n")
+            archive = Path(work) / "backup.sql.7z"
+            with py7zr.SevenZipFile(archive, "w", password="old-test-password") as writer:
+                writer.write(payload, arcname="backup.sql")
+            with self.assertRaises(Exception):
+                validate_backup_archive(archive, "sql", encrypted=True, password="new-test-password")
+
+    def test_empty_gzip_payload_is_rejected(self):
+        with tempfile.TemporaryDirectory() as work:
+            archive = Path(work) / "backup.sql.gz"
+            with gzip.open(archive, "wb"):
+                pass
+            with self.assertRaises(ValueError):
+                validate_backup_archive(archive, "sql")
 
 if __name__ == "__main__":
     unittest.main()
