@@ -60,7 +60,7 @@ jobs:
                   assert actual == "1000|1|1000|500500", actual
                   # Damage table data only. A valid TOC and gzip CRC must not suffice.
                   data = raw.read_bytes()
-                  cut = data.index(b"\n500\n501\n502\n") + 3
+                  cut = data.index(b"500\n") + 2
                   broken = raw.with_suffix(".broken")
                   broken.write_bytes(data[:cut])
                   listing = subprocess.check_output(["pg_restore", "--list", str(broken)])
