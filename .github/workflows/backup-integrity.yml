@@ -39,9 +39,13 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m \
             -e RUN_MODE=invalid -e PYTHONPATH=/invalid -e TMPDIR=/invalid \
             --entrypoint /app/self_check.py pg-r2-backup:ci
-          docker run --rm --network none --entrypoint sh pg-r2-backup:ci -ec '
-            echo "# synthetic change" >> /app/backup_retention.py
-            if /app/self_check.py >/tmp/result 2>&1; then exit 1; fi
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,exec,size=64m --entrypoint sh pg-r2-backup:ci -ec '
+            scratch=$(mktemp -d)
+            cp /app/*.py /app/requirements.* /app/build.sha256 "$scratch/"
+            chmod u+x "$scratch/self_check.py"
+            chmod u+w "$scratch/backup_retention.py"
+            echo "# synthetic change" >> "$scratch/backup_retention.py"
+            if "$scratch/self_check.py" > /tmp/result 2>&1; then exit 1; fi
             grep -q "Build file mismatch" /tmp/result
           '
       - name: Validate real PostgreSQL custom and tar archives

@@ -18,10 +18,6 @@ sys.addaudithook(block_network)
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-import py7zr
-from backup_validation import validate_backup_archive, verify_remote_object
-
-
 def require(condition, reason):
     if not condition:
         raise RuntimeError(reason)
@@ -67,6 +63,9 @@ class MemoryCopy:
 
 
 def check_archives(work):
+    import py7zr
+    from backup_validation import validate_backup_archive, verify_remote_object
+
     data = b"SELECT 42;\n"
     archive = work / "sample.sql.gz"
     good = gzip.compress(data, mtime=0)
